@@ -9,6 +9,8 @@ on:
     paths-ignore:
       - "recovery-web/**"
       - ".github/workflows/build-debloat.yml"
+      - "swf-editor/**"
+      - ".github/workflows/swf-editor.yml"
   workflow_dispatch:
     inputs:
       kernel_url:
