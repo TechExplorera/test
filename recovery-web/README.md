@@ -48,6 +48,45 @@ bootloader desbloqueado) y la pantalla "Android Fastboot".
 constante de `androidboot.fastbootd=true`), no por dirección, así que sirve para otras
 versiones del firmware: `python3 tools/stock_fastboot.py recovery.img.lz4 out`.
 
+## Kit de fastbootd: binario + librerías + init (`tools/fastbootd_kit.py`)
+Extrae del recovery stock el `fastbootd` de Samsung con **todo** lo que necesita para
+funcionar, lo verifica y lo puede inyectar en otro recovery (uno al que le falte, o TWRP).
+
+```bash
+pip install lz4 pyelftools
+python3 tools/fastbootd_kit.py extract <recovery.img(.lz4) stock> out   # crea out/kit y out/fastbootd-kit.tar.gz
+python3 tools/fastbootd_kit.py check   <recovery.img>                   # ¿tiene fastbootd completo?
+python3 tools/fastbootd_kit.py inject  out/kit <recovery.img> out2      # añade lo que falte -> recovery.img + .tar.md5
+```
+
+Contenido del kit en A256EXXU7CYE1 (41 archivos, ~11 MB), calculado leyendo los `DT_NEEDED`
+de forma recursiva, no a mano:
+- `/system/bin/fastbootd` y `linker64` + `/system/etc/ld.config.txt`.
+- 35 librerías NEEDED: `libfs_mgr`, `liblp`, `libgsi`, `libsparse`, `libext4_utils`, `libbootloader_message`,
+  `libasyncio`, `libprotobuf-cpp-lite`, `libhidlbase`, `libselinux`, `libfec`, `libcrypto`,
+  `android.hardware.{boot@1.0/1.1, fastboot@1.0/1.1, health@1.0/2.0}`, `libc/libm/libdl/ld-android`, etc.
+- HAL passthrough que carga con `dlopen` (no salen en NEEDED):
+  `hw/android.hardware.fastboot@1.1-impl-mock.s5e8825.so` y `hw/android.hardware.health@2.0-impl-default.so`.
+  El A25 no es A/B: el stock no trae HAL de boot control y fastbootd funciona sin él.
+- `fastbootd.rc`: servicio `fastbootd` (`seclabel u:r:fastbootd:s0`), montaje functionfs en
+  `/dev/usb-ffs/fastboot` y los triggers `sys.usb.config=fastboot` (configfs y android_usb, PID 4EE0).
+- `manifest.json`: ruta, motivo, permisos, uid/gid, sha256 y NEEDED de cada archivo.
+
+`inject` no sobrescribe archivos existentes con otro contenido (los lista como conflicto) y solo
+añade las líneas de init que el destino no tenga. Opciones:
+- `--isolate`: librerías del kit en `/system/fastbootd/lib64` + `setenv LD_LIBRARY_PATH` en el servicio,
+  para no pisar las del destino (TWRP). libc/libm/libdl/ld-android se usan siempre las del destino.
+- `--seclabel u:r:recovery:s0`: si la sepolicy del destino no tiene el dominio `fastbootd`.
+- `--force`: sobrescribe los conflictos con la versión del kit.
+
+Probado en PC (no en el teléfono): a un recovery stock se le quitaron `fastbootd`, 5 librerías y 3 reglas
+de init; `inject` restauró exactamente esos 6 archivos (idénticos byte a byte, mismos permisos) y esas
+3 reglas, y `check` lo da por completo. Sobre el stock intacto no cambia nada. `--isolate` también
+pasa `check`. Lo de TWRP con `--isolate` falta probarlo en el dispositivo.
+
+Para que fastbootd se use, el recovery tiene que permitir entrar: en el stock de Samsung eso
+requiere el parche de `stock_fastboot.py` (arriba) o arrancarlo desde rweb.
+
 ## Pestaña Super (v0.3)
 Lee los metadatos LP de `super` y permite **backup** y **flasheo** de cada partición lógica
 (`system`, `product`, `vendor`, `odm`, `vendor_dlkm`). Escribe la imagen dentro del espacio ya
